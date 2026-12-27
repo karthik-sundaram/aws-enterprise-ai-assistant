@@ -63,3 +63,41 @@ When the hook proposes documentation edits it writes only eligible clean targets
 For a read-only full review run `uv run --no-sync project-review --close phases/phase-00.md`. A standalone “Request phase close” line in the staged conclusion requests the same scope at commit. Inspect missing/failed/unverified criteria; withdraw the close request for an accurate partial commit. After divergent branch merges, recheck the combined state.
 
 Remove this installation with `git config --local --unset core.hooksPath` **only if** the current value is `.githooks`; verify status is inactive. This restores Git's default or inherited path without deleting hooks. Each clone needs its own installation.
+
+
+## Phase 3A — hosted AgentCore invoice demo
+
+Phase 3A is a hosted Strands application using synthetic fixtures only. It supports invoice lookup and draft generation; it cannot send email. Python CDK is defined under `infra/app.py`. Docker, ECR and custom VPC networking are deferred to Phase 3B.
+
+From PowerShell at the repository root:
+
+```powershell
+uv sync --locked --python 3.12 --no-editable --group infra
+uv run --no-sync python infra/build.py
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync pytest -q tests/test_invoice_agent.py
+cdk synth
+cdk diff
+```
+
+These commands build artifacts and synthesize infrastructure; they do not deploy. Inspect the synthesized template, account, region, model access, IAM grants, Gateway targets and log delivery before deployment.
+
+Only after explicit deployment approval:
+
+```powershell
+cdk deploy
+```
+
+Use the stack outputs to configure the local caller:
+
+```powershell
+$env:AWS_REGION = "us-east-2"
+$env:AGENT_RUNTIME_ARN = "<RuntimeArn stack output>"
+$env:AGENT_QUALIFIER = "DEFAULT"
+uv run agent
+```
+
+Attach the generated `CallerPolicyArn` managed policy to the IAM role used by the local CLI, or grant the equivalent narrowly scoped `bedrock-agentcore:InvokeAgentRuntime` permission. Expected synthetic checks: `Check DEMO-17` returns $85.00; a conditional draft request returns a draft only and never sends it. Cross-tenant/unknown invoices, paid invoices, recipient overrides and send requests must fail safely.
+
+After testing, review and run `cdk destroy` to remove the application stack. Preserve the shared `CDKToolkit` bootstrap stack; review retained CDK asset-bucket objects separately. AWS usage can incur charges between deploy and destroy.

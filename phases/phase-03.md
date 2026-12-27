@@ -124,3 +124,44 @@ Return a concise file map, exact PowerShell commands, local results, IAM and net
 ## AWS references
 
 [Runtime Python ZIP deployment](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-get-started-code-deploy-python.html) · [Runtime permissions](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-permissions.html) · [Gateway prerequisites](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-prerequisites-permissions.html) · [Lambda targets](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-add-target-lambda.html) · [Gateway observability](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/observability-gateway-metrics.html)
+
+
+## Phase 3A implementation review and evidence
+
+**Status: implementation committed; local verification and live deployment evidence pending.** Source presence is not phase completion.
+
+### Implemented source map
+
+| Area | Source of truth |
+|---|---|
+| Hosted Strands turn, budgets and response envelope | `src/invoice_agent/runtime.py` |
+| SigV4 MCP Streamable HTTP client and tool discovery | `src/invoice_agent/gateway.py` |
+| Synthetic fixtures and deterministic business rules | `src/invoice_agent/service.py` |
+| Lambda entrypoints and request metadata | `src/invoice_agent/handlers.py` |
+| Explicit request-intent parser | `src/invoice_agent/policy.py` |
+| Runtime invocation CLI | `src/invoice_agent/cli.py` |
+| Linux ARM64 ZIP packaging | `infra/build.py` |
+| AgentCore, Gateway, Lambda, IAM and log delivery | `infra/app.py` |
+
+### Required close-out evidence
+
+Record actual command output and commit SHA after local execution:
+
+- [ ] `uv sync --locked --python 3.12 --no-editable --group infra`
+- [ ] `uv run --no-sync ruff check .`
+- [ ] `uv run --no-sync ruff format --check .`
+- [ ] `uv run --no-sync pytest -q tests/test_invoice_agent.py`
+- [ ] `uv run --no-sync python infra/build.py`; inspect all ZIPs for expected entrypoints, Linux ARM64 wheels, size limits and absence of secrets.
+- [ ] `cdk synth`; inspect Runtime, Gateway targets, Lambda configuration, trust policies, identity permissions, log delivery and caller policy.
+- [ ] `cdk diff`; verify target account and region before deployment.
+- [ ] After explicit deployment approval, verify Runtime readiness, attach caller policy, invoke from CLI and capture correlated lookup/draft-only behavior.
+- [ ] Verify negative cases: cross-tenant/unknown invoice, paid invoice, threshold boundary, recipient override and send request.
+- [ ] Destroy the application stack after testing and verify the shared CDKToolkit stack remains.
+
+### Four source-of-truth deliverables
+
+The infrastructure diagram, IAM permission matrix, network communication paths and human-readable test matrix above remain the intended design. Update them if synthesis or live evidence differs. Label any unjoined log-correlation hop; do not claim distributed tracing in Phase 3A.
+
+### Scope boundary
+
+Phase 3A uses AgentCore-managed public networking and ZIP artifacts. Docker/ECR/custom VPC/private networking belong to Phase 3B. X-Ray/OpenTelemetry, persistent memory and automated agent evaluations remain deferred.
