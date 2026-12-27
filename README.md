@@ -19,6 +19,8 @@ History lives only in the current process. Each request includes all completed t
 
 ## Set up a clone
 
+For the separate Strands invoice demo, see the [Phase 02 demo commands](phases/phase-02.md#opt-in-live-demo).
+
 Use Git, Python 3.12 and uv. From the repository root (PowerShell or Linux):
 
 ```sh

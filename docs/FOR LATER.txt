@@ -1,1 +1,2 @@
 enable the pre commit hook later : git config --local core.hooksPath .githooks
+disable: git config --local --unset core.hooksPath
