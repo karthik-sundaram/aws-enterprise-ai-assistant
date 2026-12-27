@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import PurePosixPath, PureWindowsPath
 
+from .reporting import Reporter, SafeDiagnostic
+
 
 def git(root, *args, check=True):
     return subprocess.run(["git", *args], cwd=root, capture_output=True, check=check)
@@ -49,7 +51,8 @@ def export(root, dest, index):
             target.chmod(0o755)
 
 
-def checks(tree):
+def checks(tree, reporter=None):
+    reporter = reporter or Reporter()
     env = {
         key: os.environ[key]
         for key in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG")
@@ -61,23 +64,38 @@ def checks(tree):
         AWS_SHARED_CREDENTIALS_FILE=os.devnull,
         PYTHONPATH=os.pathsep.join([str(tree / "src"), str(tree)]),
     )
-    for args in (
-        ["ruff", "check", "."],
-        ["ruff", "format", "--check", "."],
-        ["pytest", "-q"],
+    for label, args in (
+        ("Ruff lint", ["ruff", "check", "."]),
+        ("Ruff formatting", ["ruff", "format", "--check", "."]),
+        ("Pytest", ["pytest", "-q"]),
     ):
-        result = subprocess.run(
-            [sys.executable, "-m", *args],
-            cwd=tree,
-            env=env,
-            capture_output=True,
-            timeout=180,
-        )
-        if result.returncode:
-            raise ValueError(
-                f"Staged {' '.join(args)} failed; reproduce on staged source.\n"
-                + result.stdout.decode(errors="replace")[-1800:]
+        with reporter.stage(label, "LOCAL CHECKS FAILED") as detail:
+            result = subprocess.run(
+                [sys.executable, "-m", *args],
+                cwd=tree,
+                env=env,
+                capture_output=True,
+                timeout=180,
             )
+            if reporter.verbose:
+                reporter.emit("INFO", f"{label}: process exit {result.returncode}")
+            counts = []
+            if label == "Pytest":
+                lines = result.stdout.decode(errors="replace").strip().splitlines()
+                if lines and re.fullmatch(
+                    r"[= \w.,]+ in \d+(?:\.\d+)?s[ =]*", lines[-1]
+                ):
+                    counts = re.findall(
+                        r"\b\d+ (?:passed|failed|skipped|errors?|xfailed|xpassed|deselected|warnings?)\b",
+                        lines[-1],
+                    )
+                    if counts and not result.returncode:
+                        detail(", ".join(counts))
+            if result.returncode:
+                suffix = f" ({', '.join(counts)})" if counts else ""
+                raise SafeDiagnostic(
+                    f"Staged {' '.join(args)} failed{suffix}; reproduce on staged source."
+                )
 
 
 ID = re.compile(r"[A-Z][A-Z0-9]*-\d{2,}")

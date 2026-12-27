@@ -139,6 +139,10 @@ Implementation is available for human review. Phase close is not requested: reso
 
 A01 | Approved change: default to us.amazon.nova-2-lite-v1:0 in us-east-2; use prompt JSON with strict local validation and bounded retries for that model, retaining native output for compatible models | User verified Nova via AWS CLI; earlier Converse probe rejected outputConfig | FND-03 | Supersedes the Sonnet default and native-only adapter described in Foundation verification
 
+A02 | Approved change: add compact, timed reviewer terminal progress, redacted diagnostics, and explicit final decisions, with optional verbose diagnostics | Raw model dictionaries and generic failures obscured the next action | FND-02–FND-05 | Presentation only; review decisions, prompts, acceptance criteria, staging, and the active phase are unchanged.
+
+A03 | Approved change: allow bounded append-only multiline evidence in an existing authorized phase evidence section, and identify invalid impact fields without echoing their values | Phase 01 review repeatedly proposed multiline evidence that the one-line operation validator rejected | FND-03–FND-05 | Replaces the phase-evidence single-line restriction only; backlog, handoff, and project edits remain single-line.
+
 ### A01 verification
 
 The Nova path omits outputConfig and accepts one JSON object, optionally fenced. It rejects duplicate keys, extra fields and invalid types with at most three generation attempts. The native path still requests provider-enforced JSON and validates the result locally. All three synthetic response contracts passed live on the Nova profile in Ohio. Anthropic enrollment is no longer needed for the default reviewer; the earlier blocker applies only to the former model. The backlog handoff remains reviewer-owned.
@@ -172,3 +176,13 @@ The governing close inventory is the 12 acceptance test rows under section A.6, 
 The final read-only Nova 2 Lite audit in us-east-2 exited 0 against an alternate index: all 12 approved acceptance rows were reported met. Earlier reruns failed closed on a prohibited phase edit proposal and a mismatch between the model passes' criterion labels. The final result included the corrected handoff. The lockfile remained excluded from model input, and local staged checks passed.
 
 Phase 00's acceptance checks are complete. Phase 01 is the next implementation objective and has not been started; resume from its approved brief once available. The project index and HEAD were not changed.
+
+### A02 terminal reporting verification
+
+The reviewer now prints flushed, timed stages in execution order and ends with a decision and next action. `uv run project-review --check --verbose` adds redacted diagnostic metadata such as subprocess exit codes and exception types; it does not print raw responses, proposed text, or child-process logs. The hook still leaves generated documentation edits unstaged for human review.
+
+Ruff lint, Ruff formatting, and all 57 offline tests passed. The terminal-reporting tests demonstrated a successful commit gate, a read-only preview, skipped verification and writes where not applicable, local/model/validation failures, unresolved requirements, and a human-review block. They used mocked checks and Bedrock responses in disposable Git repositories and verified that the index did not change. No live model run was required for this presentation-only change.
+
+### A03 evidence-section validation
+
+The reviewer can append plain Markdown paragraphs and lists to an existing, unambiguous implementation and evidence section. Additions are limited to 24 lines and 3,072 UTF-8 bytes per phase per review. The approved plan and conclusion are not replaced, and headings, structural markup, control markers, and sensitive-looking content are rejected. Proposals still pass the same bounded reconciliation and human-review gates; preview does not write changes.

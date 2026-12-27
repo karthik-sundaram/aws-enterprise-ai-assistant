@@ -19,10 +19,11 @@ requires = ["uv_build>=0.9,<0.15"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = "project_review"
+module-name = ["project_review", "enterprise_chat"]
 
 [project.scripts]
 project-review = "project_review.cli:main"
+chat = "enterprise_chat.cli:main"
 
 [tool.project-review]
 region = "us-east-2"

@@ -1,6 +1,21 @@
 # AWS enterprise AI assistant · engineering foundation
 
-Start with [engineering conventions](AGENTS.md) and the [three-line handoff](BACKLOG.md). This phase delivers local Git tooling, not the Phase 1 assistant.
+Start with [engineering conventions](AGENTS.md) and the [three-line handoff](BACKLOG.md).
+
+## Run the conversation CLI
+
+```powershell
+uv sync --locked --python 3.12 --no-editable
+uv run chat
+uv run chat --no-stream
+uv run chat --smoke
+```
+
+Use synthetic data only. The CLI streams by default; `--no-stream` uses buffered Converse. The opt-in live smoke sends two synthetic invoice turns (buffered, then streaming) and checks for the $85 balance and response metrics. It is not part of pytest or the hook's application tests. Live calls use the AWS credential chain; select a profile with `AWS_PROFILE`. Grant `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` as needed for the target.
+
+Defaults: Ohio (`us-east-2`), `us.amazon.nova-2-lite-v1:0`, 5-second connect and 45-second read timeouts, at most two SDK attempts, and 512 output tokens. Set `AWS_REGION` or `CHAT_MODEL_ID` to override the chat target; the chat model is independent of the reviewer model.
+
+History lives only in the current process. Each request includes all completed turns, so input tokens can grow. Use `/reset` to clear history and `/exit` to quit. Incomplete, blocked, and truncated turns are not saved.
 
 ## Set up a clone
 

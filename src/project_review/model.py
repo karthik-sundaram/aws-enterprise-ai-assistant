@@ -130,8 +130,7 @@ class Bedrock:
             "already implemented. Omit operations unless necessary and supported by "
             "available staged evidence. Operation evidence must be an exact available "
             "path (or a path with an existing anchor when required by policy). "
-            "Each operation must affect just one line or append one paragraph on one line.\n"
-            + serialized
+            "Follow the review policy's edit limits for each target.\n" + serialized
         )
         for attempt in range(PROMPT_ATTEMPTS):
             retry = (
