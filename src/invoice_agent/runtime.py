@@ -1,240 +1,235 @@
-"""Strands integration and per-request limits, independent of terminal I/O."""
+"""One isolated Strands turn. Never accept invoice facts from the model."""
 
 import asyncio
+import logging
 import os
-from contextvars import ContextVar
-from threading import Lock
+import re
 from time import monotonic
+from uuid import uuid4
 
 from botocore.config import Config
 from strands import Agent, tool
-from strands.hooks import BeforeModelCallEvent, BeforeToolCallEvent
+from strands.hooks import AfterModelCallEvent, BeforeModelCallEvent, BeforeToolCallEvent
 from strands.models import BedrockModel
 from strands.tools.executors import SequentialToolExecutor
-from strands.types.exceptions import EventLoopException
-from strands.types.tools import ToolContext
 
-from enterprise_chat.bedrock import DEFAULT_MODEL, DEFAULT_REGION, MAX_TOKENS
+from .events import emit, safe_id
+from .gateway import connect
+from .policy import Refusal, parse
 
-from .service import Refusal, Task
-
-APPROVAL_INTERRUPT = "invoice_approval"
-MODEL_LIMIT = 5
-TOOL_LIMIT = 10
-ACTIVE_SECONDS = 60
-CURRENT_BUDGET = ContextVar("invoice_agent_budget")
+DEFAULT_MODEL = "us.amazon.nova-2-lite-v1:0"
+ID = re.compile(r"[0-9a-f]{32}")
 SYSTEM = (
-    "You are a concise assistant for synthetic invoices. Use lookup_invoice for an "
-    "invoice ID explicitly supplied in the current user request, never invent or "
-    "correct an ID by guessing. Ask for clarification after a failed correction. "
-    "For an explicit send request, call lookup_invoice, then draft_follow_up, then "
-    "simulate_send for the same ID, each in its own turn. Do not stop at draft; "
-    "simulate_send pauses for human approval. Do not ask the user to approve in "
-    "chat or claim a send without a tool receipt. Do not retry denied, ineligible, "
-    "or uncertain sends. Answer general questions without tools when possible."
+    "Draft-only synthetic invoice assistant. Never send or claim delivery. For invoice "
+    "requests use lookup_invoice first, then draft_follow_up only when requested and eligible. "
+    "Use the exact invoice ID from this turn. Do not retry errors. Return the grounded tool "
+    "answer verbatim; answer general questions briefly without inventing invoice data."
 )
 
 
-class BudgetExceeded(RuntimeError):
-    """A request exhausted its active time or dispatch budget."""
-
-
-class Budget:
-    def __init__(self, clock=monotonic):
-        self.clock = clock
-        self.lock = Lock()
-        self.calls = self.tools = self.requests = 0
-        self.elapsed = 0.0
-        self.started = None
-        self.usage = {}
-
-    def remaining(self):
-        active = 0 if self.started is None else self.clock() - self.started
-        return ACTIVE_SECONDS - self.elapsed - active
-
-    def take(self, field, limit):
-        with self.lock:
-            if (
-                self.started is None
-                or self.remaining() <= 0
-                or getattr(self, field) >= limit
-            ):
-                raise BudgetExceeded("Request budget exhausted.")
-            setattr(self, field, getattr(self, field) + 1)
-
-    def observe(self, usage):
-        for field in ("inputTokens", "outputTokens"):
-            if isinstance(usage.get(field), int):
-                self.usage[field] = self.usage.get(field, 0) + usage[field]
-
-
-class MeteredBedrock(BedrockModel):
-    async def stream(self, *args, **kwargs):
-        budget = CURRENT_BUDGET.get()
-        async for event in super().stream(*args, **kwargs):
-            budget.observe(event.get("metadata", {}).get("usage", {}))
-            yield event
-
-
-def bedrock_model():
-    model = MeteredBedrock(
-        region_name=os.getenv("AWS_REGION", DEFAULT_REGION),
+def model_factory(region):
+    return BedrockModel(
+        region_name=region,
         model_id=os.getenv("CHAT_MODEL_ID", DEFAULT_MODEL),
-        max_tokens=MAX_TOKENS,
         streaming=False,
+        max_tokens=512,
         use_native_token_count=False,
         boto_client_config=Config(
-            connect_timeout=3,
-            read_timeout=12,
-            retries={"mode": "standard", "total_max_attempts": 1},
+            connect_timeout=3, read_timeout=15, retries={"total_max_attempts": 1}
         ),
     )
 
-    def before_send(**kwargs):
-        # Count actual dispatches too, including any SDK compatibility fallback.
-        CURRENT_BUDGET.get().take("requests", MODEL_LIMIT)
 
-    model.client.meta.events.register("before-send.bedrock-runtime", before_send)
-    return model
+class Turn:
+    def __init__(self, correlation):
+        self.correlation = correlation
+        self.calls = self.tools = 0
+        self.model_start = self.start = monotonic()
+        self.balance = self.draft = None
+        self.error = None
 
-
-def tool_error(exc):
-    return {"ok": False, "error": str(exc)}
-
-
-class InvoiceAgent:
-    def __init__(self, service, model, clock=monotonic):
-        self.service = service
-        self.clock = clock
-        self.task = None
-        self.budget = None
-
-        @tool
-        def lookup_invoice(invoice_id: str) -> dict:
-            """Look up the outstanding cents for a synthetic invoice supplied by the user."""
-            try:
-                return {
-                    "ok": True,
-                    "balance_cents": service.lookup(self.task, invoice_id),
-                }
-            except Refusal as exc:
-                return tool_error(exc)
-
-        @tool
-        def draft_follow_up(invoice_id: str) -> dict:
-            """Prepare the trusted follow-up draft for this invoice, without sending."""
-            try:
-                service.draft(self.task, invoice_id)
-                return {"ok": True, "draft_ready": True}
-            except Refusal as exc:
-                return tool_error(exc)
-
-        @tool(context=True)
-        def simulate_send(invoice_id: str, tool_context: ToolContext) -> dict:
-            """Request human approval, then simulate one follow-up for this invoice."""
-            try:
-                pending = service.prepare(self.task, invoice_id)
-                if isinstance(pending, str):
-                    return {"ok": True, "receipt": pending, "duplicate": True}
-                approved = tool_context.interrupt(
-                    APPROVAL_INTERRUPT, reason=pending.version
-                )
-                if approved is not True:
-                    return {"ok": False, "error": "Human approval denied."}
-                return {
-                    "ok": True,
-                    "receipt": service.send(self.task, invoice_id, pending),
-                }
-            except Refusal as exc:
-                return tool_error(exc)
-
-        self.agent = Agent(
-            model=model,
-            tools=[lookup_invoice, draft_follow_up, simulate_send],
-            system_prompt=SYSTEM,
-            callback_handler=None,
-            context_manager=False,
-            tool_executor=SequentialToolExecutor(),
-            retry_strategy=None,
-            hooks=[self],
-        )
-        self.initial = self.agent.take_snapshot(preset="session")
+    def log(self, event, start, status, **fields):
+        emit(event, start, status, correlation_id=self.correlation, **fields)
 
     def register_hooks(self, registry):
         registry.add_callback(BeforeModelCallEvent, self.before_model)
+        registry.add_callback(AfterModelCallEvent, self.after_model)
         registry.add_callback(BeforeToolCallEvent, self.before_tool)
 
     def before_model(self, event):
-        self.budget.take("calls", MODEL_LIMIT)
+        if self.calls >= 5 or self.error:
+            raise ValueError("Request stopped")
+        self.calls += 1
+        self.model_start = monotonic()
+        self.log("model_call", self.model_start, "start", attempt=self.calls)
+
+    def after_model(self, event):
+        self.log(
+            "model_complete",
+            self.model_start,
+            "error" if event.exception else "ok",
+            attempt=self.calls,
+        )
 
     def before_tool(self, event):
-        self.budget.take("tools", TOOL_LIMIT)
-        args = event.tool_use.get("input", {})
-        if event.tool_use["name"] == "lookup_invoice" and (
-            not isinstance(args, dict)
-            or set(args) != {"invoice_id"}
-            or not isinstance(args.get("invoice_id"), str)
-        ):
+        if self.tools >= 6 or self.error:
+            raise ValueError("Request stopped")
+        self.tools += 1
+        self.log(
+            "tool_selection",
+            monotonic(),
+            "selected",
+            attempt=self.tools,
+            tool=event.tool_use["name"]
+            if event.tool_use["name"] in {"lookup_invoice", "draft_follow_up"}
+            else "unknown",
+        )
+
+    async def execute(self, prompt, intent, gateway, model):
+        async def call(action, invoice_id):
+            start = monotonic()
+            status = "error"
+            request_id = None
             try:
-                self.service.lookup(self.task, "")
-            except Refusal as exc:
-                event.cancel_tool = str(exc)
-
-    async def _invoke(self, prompt):
-        budget = self.budget
-        budget.started = self.clock()
-        scope = CURRENT_BUDGET.set(budget)
-        try:
-            async with asyncio.timeout(budget.remaining()):
-                return await self.agent.invoke_async(prompt)
-        except EventLoopException as exc:
-            if isinstance(exc.__cause__, BudgetExceeded):
-                raise BudgetExceeded("Request budget exhausted.") from None
-            raise
-        finally:
-            budget.elapsed += self.clock() - budget.started
-            budget.started = None
-            CURRENT_BUDGET.reset(scope)
-
-    async def run(self, prompt, approve):
-        if self.task is not None:
-            raise RuntimeError("An invoice request is already active.")
-        checkpoint = self.agent.take_snapshot(preset="session")
-        task = self.task = Task.from_input(prompt)
-        self.budget = Budget(self.clock)
-        completed = False
-        try:
-            result = await self._invoke(prompt)
-            while result.stop_reason == "interrupt":
-                pending = task.pending
-                interrupts = result.interrupts or []
-                if (
-                    pending is None
-                    or len(interrupts) != 1
-                    or interrupts[0].name != APPROVAL_INTERRUPT
-                    or interrupts[0].reason != pending.version
+                if not intent.invoice or invoice_id != intent.invoice:
+                    raise ValueError("Unauthorized tool input")
+                if action == "draft" and (
+                    not intent.draft
+                    or self.balance is None
+                    or self.balance <= intent.threshold
                 ):
-                    raise Refusal("Approval could not be matched; no send authorized.")
-                decision = self.service.decide(task, pending, approve(pending.draft))
-                result = await self._invoke(
-                    [
-                        {
-                            "interruptResponse": {
-                                "interruptId": interrupts[0].id,
-                                "response": decision,
-                            }
-                        }
-                    ]
+                    raise ValueError("Unauthorized draft")
+                data = await gateway.call(action, invoice_id)
+                request_id = safe_id(data.get("lambda_request_id"))
+                if "error" in data:
+                    self.error = (
+                        "Invoice unavailable."
+                        if data["error"] == "unavailable"
+                        else "Invoice tool rejected the request."
+                    )
+                    raise ValueError("Tool refused")
+                if (
+                    data.get("invoice_id") != invoice_id
+                    or data.get("currency") != "USD"
+                    or type(data.get("balance_cents")) is not int
+                ):
+                    raise ValueError("Invalid invoice result")
+                if action == "lookup":
+                    self.balance = data["balance_cents"]
+                else:
+                    if (
+                        data["balance_cents"] != self.balance
+                        or data.get("status") != "draft_only"
+                        or not all(
+                            isinstance(data.get(k), str) and 0 < len(data[k]) <= 1000
+                            for k in ("recipient", "subject", "body")
+                        )
+                    ):
+                        raise ValueError("Invalid draft result")
+                    self.draft = f"Draft only — not sent.\nTo: {data['recipient']}\nSubject: {data['subject']}\n{data['body']}"
+                status = "ok"
+                return data
+            except Exception:
+                self.error = (
+                    self.error or "Invoice tool unavailable. No draft was delivered."
                 )
-            completed = True
-            return str(result), task.receipt
-        finally:
-            self.service.close(task)
-            self.task = None
-            if not completed:
-                self.agent.load_snapshot(checkpoint)
+                return {"error": "tool_failed"}
+            finally:
+                self.log(
+                    "tool_complete",
+                    start,
+                    status,
+                    attempt=self.tools,
+                    tool=action,
+                    lambda_request_id=request_id,
+                )
 
-    def reset(self):
-        if self.task is not None:
-            self.service.close(self.task)
-        self.agent.load_snapshot(self.initial)
+        @tool
+        async def lookup_invoice(invoice_id: str) -> dict:
+            """Retrieve the balance through the invoice Gateway."""
+            return await call("lookup", invoice_id)
+
+        @tool
+        async def draft_follow_up(invoice_id: str) -> dict:
+            """Generate a draft only via Gateway, after a permitted lookup."""
+            return await call("draft", invoice_id)
+
+        agent = Agent(
+            model=model,
+            tools=[lookup_invoice, draft_follow_up] if intent.invoice else [],
+            system_prompt=SYSTEM,
+            hooks=[self],
+            callback_handler=None,
+            retry_strategy=None,
+            context_manager=False,
+            tool_executor=SequentialToolExecutor(),
+        )
+        result = await agent.invoke_async(prompt)
+        if self.error or result.stop_reason != "end_turn":
+            raise ValueError("Incomplete turn")
+        if not intent.invoice:
+            answer = str(result)
+            if re.search(r"\$|\bDEMO-|\b(sent|delivered)\b", answer, re.I):
+                raise Refusal(
+                    "Provide an explicit invoice lookup or draft request. No messages are sent."
+                )
+            return answer
+        if self.balance is None:
+            raise ValueError("Missing remote lookup")
+        amount = f"{'-' if self.balance < 0 else ''}${abs(self.balance) // 100}.{abs(self.balance) % 100:02d}"
+        if intent.draft and self.balance > intent.threshold and not self.draft:
+            raise ValueError("Missing remote draft")
+        return self.draft or f"{intent.invoice}: {amount} outstanding." + (
+            " No draft: balance does not meet the condition." if intent.draft else ""
+        )
+
+
+async def handle(payload, *, gateway_factory=connect, make_model=model_factory):
+    correlation = payload.get("correlation_id") if isinstance(payload, dict) else None
+    valid = isinstance(correlation, str) and ID.fullmatch(correlation)
+    turn = Turn(correlation if valid else uuid4().hex)
+    turn.log("start", turn.start, "start")
+    ok = False
+    try:
+        if not valid or set(payload) != {"correlation_id", "prompt"}:
+            raise Refusal("Invalid request envelope.")
+        intent = parse(payload["prompt"])
+        region = os.getenv("AWS_REGION", "us-east-2")
+        async with asyncio.timeout(60):
+            async with gateway_factory(
+                os.environ["GATEWAY_URL"],
+                region,
+                os.environ["LOOKUP_TARGET"],
+                os.environ["DRAFT_TARGET"],
+            ) as gateway:
+                answer = await turn.execute(
+                    payload["prompt"], intent, gateway, make_model(region)
+                )
+        ok = True
+    except Refusal as exc:
+        answer = str(exc)
+    except Exception:
+        answer = turn.error or "Hosted agent or tools unavailable. Nothing was sent."
+    if not ok:
+        turn.log("failure", turn.start, "error")
+    turn.log(
+        "summary",
+        turn.start,
+        "ok" if ok else "error",
+        model_calls=turn.calls,
+        tool_calls=turn.tools,
+    )
+    return {
+        "ok": ok,
+        "answer": answer,
+        "correlation_id": turn.correlation,
+        "model_calls": turn.calls,
+        "tool_calls": turn.tools,
+    }
+
+
+# The application logs only the allowlisted events above.
+for namespace in ("strands", "mcp", "httpx2"):
+    logger = logging.getLogger(namespace)
+    logger.addHandler(logging.NullHandler())
+    logger.propagate = False
