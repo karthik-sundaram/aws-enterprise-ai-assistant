@@ -222,7 +222,7 @@ class InvoiceStack(Stack):
                     },
                 }
             },
-            network_configuration={"network_mode": "PUBLIC"},
+            network_configuration={"networkMode": "PUBLIC"},
             protocol_configuration="HTTP",
             environment_variables={
                 "GATEWAY_URL": gateway.attr_gateway_url,
