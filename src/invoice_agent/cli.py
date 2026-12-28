@@ -1,86 +1,92 @@
-"""Terminal interface to the synthetic invoice agent."""
+"""Thin authenticated AgentCore Runtime client; no local invoice fallback."""
 
-import argparse
-import asyncio
-import logging
+import json
+import os
+from contextlib import closing
+from time import monotonic
+from uuid import uuid4
 
-from .runtime import BudgetExceeded, InvoiceAgent, bedrock_model
-from .service import InvoiceService, Refusal, money
+import boto3
+from botocore.config import Config
 
 
-def approve(draft):
-    print(f"Simulated follow-up\nTo: {draft.recipient}\nAmount: {money(draft.amount)}")
-    print(f"Subject: {draft.subject}\nBody: {draft.body}")
-    return (
-        input("Type approve to authorize this exact draft (anything else denies): ")
-        .strip()
-        .lower()
-        == "approve"
+def invoke(client, arn, qualifier, session, prompt, correlation):
+    reply = client.invoke_agent_runtime(
+        agentRuntimeArn=arn,
+        qualifier=qualifier,
+        runtimeSessionId=session,
+        contentType="application/json",
+        accept="application/json",
+        payload=json.dumps({"prompt": prompt, "correlation_id": correlation}).encode(),
     )
+    stream = reply.get("response")
+    if stream is None:
+        raise ValueError("Missing Runtime response")
+    with closing(stream):
+        raw = stream.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("Oversized response")
+    data = json.loads(raw)
+    if (
+        data.get("correlation_id") != correlation
+        or type(data.get("ok")) is not bool
+        or not isinstance(data.get("answer"), str)
+    ):
+        raise ValueError("Invalid response envelope")
+    return data
 
 
-async def interactive():
-    service = InvoiceService()
-    session = InvoiceAgent(service, bedrock_model())
-    print("Synthetic data only; no real messages are sent.")
-    print("Try: Check DEMO-17 and send a follow-up if the balance exceeds $50.")
-    print("Use /reset to clear conversation or /exit to quit.")
-    while True:
-        prompt = input("You> ").strip()
-        if not prompt:
-            continue
-        if prompt == "/exit":
-            return 0
-        if prompt == "/reset":
-            session.reset()
-            print("Conversation cleared; simulated send ledger retained.")
-            continue
-        try:
-            text, receipt = await session.run(prompt, approve)
-            print(text)
-            if receipt:
-                print(
-                    f"Simulated receipt: {receipt} | outbox entries: {len(service.outbox)}"
+def interactive(client, arn, qualifier, read=input, write=print):
+    session = str(uuid4())
+    write(
+        "Hosted synthetic invoice agent: lookup and draft only. Cannot send messages."
+    )
+    try:
+        while True:
+            prompt = read("You> ").strip()
+            if not prompt:
+                continue
+            if prompt == "/exit":
+                return 0
+            if prompt == "/reset":
+                session = str(uuid4())
+                write("New Runtime session.")
+                continue
+            if len(prompt) > 2000:
+                write("Use at most 2000 characters.")
+                continue
+            cid, start = uuid4().hex, monotonic()
+            data = {}
+            try:
+                data = invoke(client, arn, qualifier, session, prompt, cid)
+                write(data["answer"])
+            except Exception:
+                write(
+                    "Invocation failed. Check Runtime readiness, region, credentials, and invocation permissions."
                 )
-            else:
-                print(
-                    f"No simulated send for this request | outbox entries: {len(service.outbox)}"
-                )
-        except (BudgetExceeded, TimeoutError):
-            print("Request budget exhausted. No further actions were authorized.")
-        except Refusal as exc:
-            print(exc)
-        except (EOFError, KeyboardInterrupt):
-            raise
-        except Exception:
-            print(
-                "The request could not complete. Check your AWS profile, model access, and connectivity."
+            write(
+                f"[correlation={cid} elapsed={monotonic() - start:.2f}s model={data.get('model_calls', 'unavailable')} tools={data.get('tool_calls', 'unavailable')}]"
             )
-        finally:
-            budget = session.budget
-            if budget:
-                print(
-                    f"[model calls={budget.calls} tools={budget.tools} active={budget.elapsed:.2f}s "
-                    f"observed input={budget.usage.get('inputTokens', 'unavailable')} "
-                    f"output={budget.usage.get('outputTokens', 'unavailable')}]"
-                )
+    except (EOFError, KeyboardInterrupt):
+        return 0
 
 
 def main():
-    argparse.ArgumentParser(
-        description="Run the opt-in synthetic Bedrock invoice demo."
-    ).parse_args()
-    # Do not emit SDK diagnostics containing model or tool payloads.
-    logger = logging.getLogger("strands")
-    logger.addHandler(logging.NullHandler())
-    logger.propagate = False
+    arn = os.getenv("AGENT_RUNTIME_ARN")
+    if not arn:
+        print("Set AGENT_RUNTIME_ARN from the deployed stack outputs.")
+        return 1
     try:
-        return asyncio.run(interactive())
-    except (EOFError, KeyboardInterrupt):
-        print("\nSession closed.")
-        return 0
+        client = boto3.client(
+            "bedrock-agentcore",
+            region_name=os.getenv("AWS_REGION", "us-east-2"),
+            config=Config(
+                connect_timeout=5, read_timeout=75, retries={"total_max_attempts": 1}
+            ),
+        )
+        return interactive(client, arn, os.getenv("AGENT_QUALIFIER", "DEFAULT"))
     except Exception:
         print(
-            "Could not initialize Bedrock. Check AWS_PROFILE, AWS_REGION, and CHAT_MODEL_ID."
+            "Could not initialize AWS client. Check the configured profile and region."
         )
         return 1

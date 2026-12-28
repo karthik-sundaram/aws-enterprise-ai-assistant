@@ -1,2 +1,99 @@
 enable the pre commit hook later : git config --local core.hooksPath .githooks
 disable: git config --local --unset core.hooksPath
+
+
+in the future can i embed this as part of the pre commit hook so it is a good resuable framework ? - short
+```plaintext
+Ensure the following four deliverables accurately reflect the
+actual implementation:
+1. Infrastructure diagram.
+2. IAM permission matrix.
+3. Network communication paths.
+4. Human-readable test matrix.
+
+```
+
+- - use the hook fixtures from here + review sped-kit/sdd kkiro
+acceptance criteria in tickets and code review Proceed etc
+-------
+
+LESSONS:
+- MAIN: https://chatgpt.com/g/g-p-6b29b146de088191be45f1839aee73f9-aws/c/6b2fc5d4-3500-83e9-9bbf-3637ba0ef43d
+
+
+- checkout the LESSONS
+- maintain traceability between the Git commit, deployment artifact and AgentCore runtime version.
+-Ensure the following four deliverables accurately reflect the
+actual implementation:
+1. Infrastructure diagram.
+2. IAM permission matrix.
+3. Network communication paths.
+4. Human-readable test matrix.
+- schem drift between lambda tools and lambda json schemas - tests between the tool schemas and their implementations.
+- logging data privacy in logging etc 
+-> TESTING STRATEGY:
+
+**My recommendation for you as a Lead/Staff AI Engineer: own the testing strategy and delegate most test implementation to Codex.**
+
+You don't need to manually write every pytest or review every line of generated test code.
+
+### 1. Divide responsibilities
+
+| Responsibility | Owner |
+|---|---|
+| Define acceptance criteria | You |
+| Identify business-critical edge cases | You |
+| Generate fixtures, mocks and pytest boilerplate | Codex |
+| Suggest additional edge cases | Codex |
+| Review test coverage conceptually | You |
+| Review critical assertions and mocking logic | You |
+| Execute tests and fix routine failures | Codex |
+
+### 2. Ask Codex for a human-readable test matrix
+
+Make this a standard instruction in future implementation prompts:
+
+```text
+After generating tests, provide a concise test coverage
+matrix containing:
+
+- Test scenario
+- Business or technical requirement
+- Input and expected outcome
+- What is mocked versus real
+- Assertion being verified
+- Remaining coverage gaps
+
+Group related tests together.
+Highlight critical tests requiring human code review.
+Do not modify tests merely to make failing code pass.
+```
+
+### 3. Review selectively based on risk
+
+| Test category | Review approach |
+|---|---|
+| Formatting, serialization, basic utilities | Summary review |
+| Standard CRUD and API responses | Summary + sampling |
+| Agent orchestration and tool selection | Review scenarios and key assertions |
+| Financial calculations | Direct code review |
+| Authorization and tenant isolation | Direct code review |
+| Idempotency, concurrency and HITL | Direct code review |
+
+### 4. Watch out for the biggest AI-generated testing weakness
+
+Codex can inadvertently write tests that validate its own implementation assumptions.
+
+For example, our Phase 2 agent incorrectly refuses draft-only requests. An AI assistant could generate a passing test that expects precisely that refusal because it inferred the requirement from the existing code.
+
+**A passing test doesn't establish that the business requirement is correct.**
+
+### My suggested approach for you
+
+- **80–90% of test implementation:** AI-assisted.
+- **100% of critical business requirements:** Human-owned.
+- **Code review:** Risk-based and selective.
+
+Spend your time asking **“What hasn't been tested, and are we testing the right behavior?”** rather than reading hundreds of lines of pytest boilerplate.
+
+We'll incorporate the test coverage matrix into our future phase implementation briefs.

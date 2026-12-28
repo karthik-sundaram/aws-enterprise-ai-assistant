@@ -1,6 +1,6 @@
-Active: [Phase 00](phases/phase-00.md)
-Next: Phase 1 (Phase 01) — obtain the approved brief for CHAT-01–CHAT-04, then build the Bedrock Converse and streaming CLI.
-Blocker: No Nova access blocker; Phase 1 implementation awaits its approved brief.
+Active: [Phase 03A](phases/phase-03.md) — local validation and first CDK synthesis for the hosted Strands/AgentCore application.
+Next: Phase 03B — Docker/ECR packaging and custom VPC/private networking, after Phase 03A local checks and authorized live deployment evidence.
+Blocker: Phase 03A is not verified complete until targeted tests, ARM64 artifact inspection and CDK synthesis pass; live runtime evidence is required before claiming deployed behavior.
 
 # Capabilities
 
