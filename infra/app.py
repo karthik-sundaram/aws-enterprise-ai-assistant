@@ -224,18 +224,18 @@ class InvoiceStack(Stack):
             "Runtime",
             agent_runtime_name=NAME,
             role_arn=runtime_role.role_arn,
-            agent_runtime_artifact={
-                "code_configuration": {
-                    "runtime": "PYTHON_3_12",
-                    "entry_point": ["main.py"],
-                    "code": {
-                        "s3": {
-                            "bucket": archive.s3_bucket_name,
-                            "prefix": archive.s3_object_key,
-                        }
-                    },
-                }
-            },
+            agent_runtime_artifact=ac.CfnRuntime.AgentRuntimeArtifactProperty(
+                code_configuration=ac.CfnRuntime.CodeConfigurationProperty(
+                    code=ac.CfnRuntime.CodeProperty(
+                        s3=ac.CfnRuntime.S3LocationProperty(
+                            bucket=archive.s3_bucket_name,
+                            prefix=archive.s3_object_key,
+                        )
+                    ),
+                    runtime="PYTHON_3_12",
+                    entry_point=["main.py"],
+                )
+            ),
             network_configuration={"networkMode": "PUBLIC"},
             protocol_configuration="HTTP",
             environment_variables={
