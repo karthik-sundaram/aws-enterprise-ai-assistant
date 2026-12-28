@@ -206,13 +206,12 @@ class InvoiceStack(Stack):
         log_prefix = f"arn:{self.partition}:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/{NAME}-*"
         grant(
             runtime_role,
-            [
-                "logs:CreateLogGroup",
-                "logs:DescribeLogStreams",
-                "logs:PutResourcePolicy",
-            ],
+            ["logs:CreateLogGroup", "logs:DescribeLogStreams"],
             [log_prefix],
         )
+        # PutResourcePolicy is a CloudWatch Logs account-level API and
+        # does not support resource-level permissions.
+        grant(runtime_role, ["logs:PutResourcePolicy"], ["*"])
         grant(
             runtime_role,
             ["logs:CreateLogStream", "logs:PutLogEvents"],
