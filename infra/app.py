@@ -134,33 +134,44 @@ class InvoiceStack(Stack):
             )
             function.node.add_dependency(log)
             grant(gateway_role, ["lambda:InvokeFunction"], [function.attr_arn])
-            schema = {
-                "name": tool,
-                "description": "Read synthetic invoice balance"
-                if action == "lookup"
-                else "Generate a synthetic draft; never send",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {"invoice_id": {"type": "string"}},
-                    "required": ["invoice_id"],
-                },
-            }
             target = ac.CfnGatewayTarget(
                 self,
                 action + "Target",
                 gateway_identifier=gateway.attr_gateway_identifier,
                 name=target_name,
                 credential_provider_configurations=[
-                    {"credentialProviderType": "GATEWAY_IAM_ROLE"}
+                    ac.CfnGatewayTarget.CredentialProviderConfigurationProperty(
+                        credential_provider_type="GATEWAY_IAM_ROLE"
+                    )
                 ],
-                target_configuration={
-                    "mcp": {
-                        "lambda_": {
-                            "lambda_arn": function.attr_arn,
-                            "tool_schema": {"inline_payload": [schema]},
-                        }
-                    }
-                },
+                target_configuration=ac.CfnGatewayTarget.TargetConfigurationProperty(
+                    mcp=ac.CfnGatewayTarget.McpTargetConfigurationProperty(
+                        lambda_=ac.CfnGatewayTarget.McpLambdaTargetConfigurationProperty(
+                            lambda_arn=function.attr_arn,
+                            tool_schema=ac.CfnGatewayTarget.ToolSchemaProperty(
+                                inline_payload=[
+                                    ac.CfnGatewayTarget.ToolDefinitionProperty(
+                                        name=tool,
+                                        description=(
+                                            "Read synthetic invoice balance"
+                                            if action == "lookup"
+                                            else "Generate a synthetic draft; never send"
+                                        ),
+                                        input_schema=ac.CfnGatewayTarget.SchemaDefinitionProperty(
+                                            type="object",
+                                            properties={
+                                                "invoice_id": ac.CfnGatewayTarget.SchemaDefinitionProperty(
+                                                    type="string"
+                                                )
+                                            },
+                                            required=["invoice_id"],
+                                        ),
+                                    )
+                                ]
+                            ),
+                        )
+                    )
+                ),
             )
             target.node.add_dependency(gateway_role.node.find_child("DefaultPolicy"))
             targets.append(target)
