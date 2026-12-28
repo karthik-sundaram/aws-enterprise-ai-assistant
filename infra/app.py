@@ -130,7 +130,10 @@ class InvoiceStack(Stack):
                 handler="invoice_agent.handlers." + action,
                 role=worker.role_arn,
                 timeout=8,
-                code={"s3_bucket": asset.s3_bucket_name, "s3_key": asset.s3_object_key},
+                code=fn.CfnFunction.CodeProperty(
+                    s3_bucket=asset.s3_bucket_name,
+                    s3_key=asset.s3_object_key,
+                ),
             )
             function.node.add_dependency(log)
             grant(gateway_role, ["lambda:InvokeFunction"], [function.attr_arn])
