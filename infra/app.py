@@ -206,7 +206,11 @@ class InvoiceStack(Stack):
         log_prefix = f"arn:{self.partition}:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/{NAME}-*"
         grant(
             runtime_role,
-            ["logs:CreateLogGroup", "logs:DescribeLogStreams"],
+            [
+                "logs:CreateLogGroup",
+                "logs:DescribeLogStreams",
+                "logs:PutResourcePolicy",
+            ],
             [log_prefix],
         )
         grant(
@@ -248,10 +252,6 @@ class InvoiceStack(Stack):
         runtime.node.add_dependency(
             runtime_role.node.find_child("DefaultPolicy"), *targets
         )
-        rt_log = group(
-            "RuntimeLogs",
-            f"/aws/bedrock-agentcore/runtimes/{runtime.attr_agent_runtime_id}-DEFAULT",
-        )
         caller = iam.ManagedPolicy(
             self,
             "InvokePolicy",
@@ -274,7 +274,7 @@ class InvoiceStack(Stack):
             "GatewayUrl": gateway.attr_gateway_url,
             "GatewayId": gateway.attr_gateway_identifier,
             "GatewayLogGroup": gw_logs.log_group_name,
-            "RuntimeLogGroup": rt_log.log_group_name,
+            "RuntimeLogGroup": f"/aws/bedrock-agentcore/runtimes/{runtime.attr_agent_runtime_id}-DEFAULT",
             "CallerPolicyArn": caller.managed_policy_arn,
         }.items():
             output(key, value)
