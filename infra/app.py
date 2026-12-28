@@ -151,7 +151,7 @@ class InvoiceStack(Stack):
                 gateway_identifier=gateway.attr_gateway_identifier,
                 name=target_name,
                 credential_provider_configurations=[
-                    {"credential_provider_type": "GATEWAY_IAM_ROLE"}
+                    {"credentialProviderType": "GATEWAY_IAM_ROLE"}
                 ],
                 target_configuration={
                     "mcp": {
